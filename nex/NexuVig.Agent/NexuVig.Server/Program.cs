@@ -482,11 +482,29 @@ app.MapGet("/api/notificacoes", (EnvioEmail email) => Results.Ok(new EstadoNotif
 
 app.MapPost("/api/notificacoes/teste", async (EnvioEmail email) =>
 {
-    var (enviado, erro) = await email.EnviarAsync("[NexuVig] Email de teste",
-        "Se recebeste este email, as notificações do NexuVig estão a funcionar.\n\n" +
+    const string explicacao =
         "Vais receber um email quando um computador deixar de comunicar durante mais de 10 minutos, " +
         "tiver o CPU ou a RAM acima de 90 % (média de 10 minutos) ou ficar com menos de 15 % de disco livre, " +
-        "e outro quando voltar ao normal.");
+        "e outro quando voltar ao normal.";
+
+    string? painel = app.Configuration["NexuVig:EnderecoDashboard"];
+    string html = ModeloEmail.Construir(
+        etiqueta: "Teste",
+        titulo: "As notificações estão a funcionar",
+        subtitulo: "Se recebeste este email, o NexuVig consegue avisar-te.",
+        resumo: "Email de teste do NexuVig",
+        linhas:
+        [
+            new(ModeloEmail.TipoLinha.Informacao, "O que vais receber", explicacao),
+            new(ModeloEmail.TipoLinha.Alerta, "Exemplo de alerta", "ETPR-SINF12-13: RAM acima de 90 % em média nos últimos 10 minutos."),
+            new(ModeloEmail.TipoLinha.Resolvido, "Exemplo de resolvido", "Quando o problema passa, recebes outro email.")
+        ],
+        metricas: null,
+        link: string.IsNullOrWhiteSpace(painel) ? null : painel,
+        rodape: "Mensagem automática do NexuVig.");
+
+    var (enviado, erro) = await email.EnviarAsync("[NexuVig] Email de teste",
+        "Se recebeste este email, as notificações do NexuVig estão a funcionar.\n\n" + explicacao, html);
 
     return enviado
         ? Results.Ok(new { mensagem = "Email de teste enviado." })

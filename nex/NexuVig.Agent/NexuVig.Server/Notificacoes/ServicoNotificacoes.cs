@@ -68,7 +68,8 @@ public class ServicoNotificacoes(
             if (novos.Count == 0 && resolvidos.Count == 0) continue;
 
             var (enviado, _) = await email.EnviarAsync(Assunto(pc.Nome, novos, resolvidos),
-                Texto(pc.Nome, pc.AgentId, novos, resolvidos, leituras, pc.UltimaComunicacao), cancelar);
+                Texto(pc.Nome, pc.AgentId, novos, resolvidos, leituras, pc.UltimaComunicacao),
+                Html(pc.Nome, pc.AgentId, novos, resolvidos, leituras, pc.UltimaComunicacao), cancelar);
 
             // Só fica registado se o email saiu; se falhou, tenta de novo no minuto seguinte.
             if (enviado)
@@ -113,6 +114,43 @@ public class ServicoNotificacoes(
         linhas.Add("Mensagem automática do NexuVig.");
         return string.Join("\n", linhas);
     }
+
+    private string Html(string nome, string agentId, List<string> novos, List<string> resolvidos,
+        List<AvaliacaoAlertas.Leitura> leituras, DateTime ultimaComunicacao)
+    {
+        var linhas = novos.Select(a => new ModeloEmail.Linha(ModeloEmail.TipoLinha.Alerta, a, Explicacao(a, ultimaComunicacao)))
+            .Concat(resolvidos.Select(r => new ModeloEmail.Linha(ModeloEmail.TipoLinha.Resolvido, $"{r}: resolvido", "Voltou ao normal.")))
+            .ToList();
+
+        var metricas = leituras.Count == 0 ? null : new List<(string, string)>
+        {
+            ("CPU", $"{leituras.Average(l => l.Cpu):F0} %"),
+            ("RAM", $"{leituras.Average(l => l.Ram):F0} %"),
+            ("Disco livre", $"{leituras[^1].DiscoLivrePercentagem:F1} %")
+        };
+
+        string? painel = configuracao["NexuVig:EnderecoDashboard"];
+        string? link = string.IsNullOrWhiteSpace(painel) ? null : $"{painel.TrimEnd('/')}/equipamento/{agentId}";
+
+        return ModeloEmail.Construir(
+            etiqueta: novos.Count > 0 ? "Alerta" : "Resolvido",
+            titulo: nome,
+            subtitulo: $"{HoraPortugal(DateTime.UtcNow):dd/MM/yyyy HH:mm} · valores médios dos últimos 10 minutos",
+            resumo: Assunto(nome, novos, resolvidos),
+            linhas: linhas,
+            metricas: metricas,
+            link: link,
+            rodape: "Mensagem automática do NexuVig. Os avisos são enviados quando um alerta começa e quando volta ao normal.");
+    }
+
+    private static string Explicacao(string alerta, DateTime ultimaComunicacao) => alerta switch
+    {
+        AvaliacaoAlertas.SemComunicacao => $"Sem notícias desde {HoraPortugal(ultimaComunicacao):dd/MM HH:mm}. Pode estar desligado ou sem rede.",
+        AvaliacaoAlertas.CpuAlto => "Processador acima de 90 % em média nos últimos 10 minutos.",
+        AvaliacaoAlertas.RamAlta => "Memória acima de 90 % em média nos últimos 10 minutos.",
+        AvaliacaoAlertas.DiscoCheio => "Menos de 15 % de espaço livre no disco.",
+        _ => ""
+    };
 
     private static DateTime HoraPortugal(DateTime utc)
     {

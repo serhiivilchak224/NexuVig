@@ -20,6 +20,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<EmbeddedResource Include="Notificacoes\ModeloEmail.html" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<ProjectReference Include="..\NexuVig.Shared\NexuVig.Shared.csproj" />
 	</ItemGroup>
 

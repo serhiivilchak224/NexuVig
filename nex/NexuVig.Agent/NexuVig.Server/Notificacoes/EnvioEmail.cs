@@ -20,7 +20,7 @@ public class EnvioEmail(HttpClient http, IConfiguration configuracao, ILogger<En
     public bool Configurado =>
         !string.IsNullOrWhiteSpace(Chave) && !string.IsNullOrWhiteSpace(De) && Destinatarios.Count > 0;
 
-    public async Task<(bool Enviado, string? Erro)> EnviarAsync(string assunto, string texto, CancellationToken cancelar = default)
+    public async Task<(bool Enviado, string? Erro)> EnviarAsync(string assunto, string texto, string? html = null, CancellationToken cancelar = default)
     {
         if (!Configurado)
             return (false, "O email não está configurado (NexuVig:Email:ChaveBrevo, De e Para).");
@@ -32,8 +32,10 @@ public class EnvioEmail(HttpClient http, IConfiguration configuracao, ILogger<En
                 sender = new { name = "NexuVig", email = De },
                 to = Destinatarios.Select(e => new { email = e }).ToArray(),
                 subject = assunto,
-                textContent = texto
-            })
+                textContent = texto,
+                // Versão bonita (HTML); quem não a puder ver recebe o texto simples.
+                htmlContent = html
+            }, options: new System.Text.Json.JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull })
         };
         pedido.Headers.Add("api-key", Chave);
         pedido.Headers.Add("accept", "application/json");
