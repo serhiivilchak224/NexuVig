@@ -1,0 +1,184 @@
+@* Nome SecaoHistorico (e não HistoricoEquipamento) para não chocar com a classe NexuVig.Shared.HistoricoEquipamento. *@
+@inject HttpClient Http
+@implements IDisposable
+
+@* Histórico de um computador: gráficos de CPU/RAM e disco, e períodos em que houve alertas. *@
+
+<div class="nv-cartao" style="margin-bottom: 1.5rem;">
+    <div class="nv-cartao-cabecalho">
+        <span>Histórico</span>
+        <div class="nv-filtros">
+            @foreach (var (horas, nome) in Periodos)
+            {
+                <button class="nv-botao @(periodo == horas ? "nv-botao-ativo" : "")" @onclick="() => MudarPeriodo(horas)">@nome</button>
+            }
+        </div>
+    </div>
+
+    @if (historico is null)
+    {
+        <div class="nv-vazio">@(erro ?? "A carregar...")</div>
+    }
+    else
+    {
+        <div class="nv-grafico-bloco">
+            <div class="nv-grafico-titulo">Utilização de CPU e RAM</div>
+            <GraficoLinhas Titulo="Utilização de CPU e RAM ao longo do tempo"
+                           Series="seriesCpuRam" Pontos="historico.Pontos"
+                           Inicio="historico.Inicio" Fim="historico.Fim"
+                           SegundosPorPonto="historico.SegundosPorPonto" Limite="90" />
+        </div>
+
+        <div class="nv-grafico-bloco">
+            <div class="nv-grafico-titulo">Disco livre</div>
+            <GraficoLinhas Titulo="Percentagem de disco livre ao longo do tempo"
+                           Series="seriesDisco" Pontos="historico.Pontos"
+                           Inicio="historico.Inicio" Fim="historico.Fim"
+                           SegundosPorPonto="historico.SegundosPorPonto" Limite="15" />
+        </div>
+
+        <div class="nv-detalhe" style="padding: 0 1.25rem 1rem;">
+            @historico.TotalMedicoes medições neste período
+            @if (historico.SegundosPorPonto > 30)
+            {
+                <span>· cada ponto é a média de @Duracao(historico.SegundosPorPonto)</span>
+            }
+            · as medições ficam guardadas 30 dias
+            @if (erro is not null) { <span style="color: var(--nv-perigo);"> · @erro</span> }
+        </div>
+
+        <details class="nv-grafico-tabela">
+            <summary>Ver os valores em tabela</summary>
+            <div class="nv-tabela-scroll" style="max-height: 320px;">
+                <table class="nv-tabela">
+                    <thead><tr><th>Hora</th><th>CPU</th><th>RAM</th><th>Disco livre</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in Enumerable.Reverse(historico.Pontos))
+                        {
+                            <tr>
+                                <td>@HoraLocal.Formatar(p.DataHora, "dd/MM HH:mm")</td>
+                                <td>@p.CPU.ToString("F0") %</td>
+                                <td>@p.RAM.ToString("F0") %</td>
+                                <td>@p.DiscoLivrePercentagem.ToString("F1") %</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+</div>
+
+@if (historico is not null)
+{
+    <div class="nv-cartao" style="margin-bottom: 1.5rem;">
+        <div class="nv-cartao-cabecalho">
+            <span>Histórico de alertas</span>
+            <span class="nv-subtitulo" style="margin: 0; font-weight: 400;">@historico.Alertas.Count no período</span>
+        </div>
+
+        @if (historico.Alertas.Count == 0)
+        {
+            <div class="nv-detalhe" style="padding: 1rem 1.25rem;">Nenhum limite ultrapassado neste período.</div>
+        }
+        else
+        {
+            <div class="nv-tabela-scroll">
+                <table class="nv-tabela">
+                    <thead><tr><th>Alerta</th><th>Início</th><th>Duração</th><th>Pior valor</th></tr></thead>
+                    <tbody>
+                        @foreach (var a in historico.Alertas.Take(50))
+                        {
+                            <tr>
+                                <td>
+                                    <span class="nv-etiqueta @(a.Tipo == "Disco cheio" ? "nv-aviso" : "nv-perigo")">
+                                        <i class="bi @(a.Tipo == "Disco cheio" ? "bi-device-hdd" : "bi-exclamation-triangle")" aria-hidden="true"></i> @a.Tipo
+                                    </span>
+                                </td>
+                                <td>@HoraLocal.Formatar(a.Inicio, "dd/MM HH:mm")</td>
+                                <td>@DuracaoAlerta(a)</td>
+                                <td>@(a.Tipo == "Disco cheio" ? $"{a.PiorValor:F1} % livre" : $"{a.PiorValor:F0} %")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="nv-detalhe" style="padding: .75rem 1.25rem;">CPU e RAM só contam a partir de 1 minuto acima de 90 %, para ignorar picos curtos.</div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string AgentId { get; set; } = "";
+
+    private static readonly (int Horas, string Nome)[] Periodos =
+        [(1, "1 hora"), (24, "24 horas"), (168, "7 dias"), (720, "30 dias")];
+
+    private readonly List<GraficoLinhas.Serie> seriesCpuRam =
+    [
+        new("CPU", "var(--nv-serie-1)", p => p.CPU),
+        new("RAM", "var(--nv-serie-2)", p => p.RAM)
+    ];
+
+    private readonly List<GraficoLinhas.Serie> seriesDisco =
+    [
+        new("Livre", "var(--nv-serie-3)", p => p.DiscoLivrePercentagem)
+    ];
+
+    private int periodo = 24;
+    private HistoricoEquipamento? historico;
+    private string? erro;
+    private System.Threading.Timer? temporizador;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Carregar();
+
+        // Atualiza sozinho a cada minuto.
+        temporizador = new System.Threading.Timer(async _ =>
+        {
+            await InvokeAsync(async () =>
+            {
+                await Carregar();
+                StateHasChanged();
+            });
+        }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    }
+
+    private async Task MudarPeriodo(int horas)
+    {
+        periodo = horas;
+        historico = null;
+        await Carregar();
+    }
+
+    private async Task Carregar()
+    {
+        try
+        {
+            historico = await Http.GetFromJsonAsync<HistoricoEquipamento>(
+                $"/api/historico/{Uri.EscapeDataString(AgentId)}?horas={periodo}");
+            erro = null;
+        }
+        catch (Exception e)
+        {
+            erro = "Não foi possível carregar o histórico.";
+            Console.WriteLine($"Erro ao carregar o histórico: {e.Message}");
+        }
+    }
+
+    private static string Duracao(int segundos) =>
+        segundos >= 3600 ? $"{segundos / 3600.0:0.#} h" : segundos >= 60 ? $"{segundos / 60} min" : $"{segundos} s";
+
+    private static string DuracaoAlerta(EpisodioAlerta a)
+    {
+        // Cada medição representa cerca de 30 segundos.
+        var t = a.Fim - a.Inicio + TimeSpan.FromSeconds(30);
+        if (t.TotalMinutes < 1) return "menos de 1 min";
+        if (t.TotalHours < 1) return $"{(int)t.TotalMinutes} min";
+        if (t.TotalDays < 1) return $"{(int)t.TotalHours} h {t.Minutes} min";
+        return $"{(int)t.TotalDays} d {t.Hours} h";
+    }
+
+    public void Dispose() => temporizador?.Dispose();
+}

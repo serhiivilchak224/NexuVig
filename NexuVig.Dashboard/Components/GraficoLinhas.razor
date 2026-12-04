@@ -1,0 +1,146 @@
+@* Gráfico de linhas em SVG (sem bibliotecas externas). Eixo y de 0 a 100 %.
+   Uma linha por série, legenda com o nome, valor atual no fim de cada linha,
+   linha tracejada no limite de alerta e dica (tooltip) ao passar o rato por cada ponto. *@
+
+<figure class="nv-grafico" aria-label="@Titulo">
+    <div class="nv-grafico-legenda">
+        @foreach (var s in Series)
+        {
+            <span><i style="background: @s.Cor;"></i>@s.Nome</span>
+        }
+        @if (Limite is double lim)
+        {
+            <span class="nv-detalhe"><i class="nv-grafico-limite-amostra"></i>limite de alerta (@lim.ToString("F0") %)</span>
+        }
+    </div>
+
+    @if (Pontos.Count == 0)
+    {
+        <div class="nv-vazio" style="padding: 2rem 0;">Sem medições neste período.</div>
+    }
+    else
+    {
+        <svg viewBox="0 0 @Largura @Altura" role="img" aria-label="@Titulo">
+            @* Grelha e eixo y *@
+            @foreach (var v in new[] { 0, 25, 50, 75, 100 })
+            {
+                <line x1="@F(Esq)" x2="@F(Largura - Dir)" y1="@F(Y(v))" y2="@F(Y(v))" class="nv-grafico-grelha" />
+                <text x="@F(Esq - 8)" y="@F(Y(v) + 4)" text-anchor="end" class="nv-grafico-eixo">@v %</text>
+            }
+
+            @* Eixo x *@
+            @foreach (var t in MarcasTempo())
+            {
+                <text x="@F(X(t))" y="@F(Altura - 6)" text-anchor="middle" class="nv-grafico-eixo">@HoraLocal.Formatar(t, FormatoHora)</text>
+            }
+
+            @if (Limite is double limite)
+            {
+                <line x1="@F(Esq)" x2="@F(Largura - Dir)" y1="@F(Y(limite))" y2="@F(Y(limite))" class="nv-grafico-limite" />
+            }
+
+            @foreach (var s in Series)
+            {
+                foreach (var troco in Trocos())
+                {
+                    if (troco.Count == 1)
+                    {
+                        <circle cx="@F(X(troco[0].DataHora))" cy="@F(Y(s.Valor(troco[0])))" r="2.5" fill="@s.Cor" />
+                    }
+                    else
+                    {
+                        <polyline points="@Caminho(troco, s)" fill="none" stroke="@s.Cor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+                    }
+                }
+            }
+
+            @* Valor mais recente de cada série, no fim da linha *@
+            @foreach (var (s, y) in EtiquetasFinais())
+            {
+                var ultimo = Pontos[^1];
+                <circle cx="@F(X(ultimo.DataHora))" cy="@F(Y(s.Valor(ultimo)))" r="4" fill="@s.Cor" class="nv-grafico-ponto" />
+                <text x="@F(Largura - Dir + 8)" y="@F(y + 4)" class="nv-grafico-etiqueta">@s.Nome @s.Valor(ultimo).ToString("F0") %</text>
+            }
+
+            @* Zonas invisíveis para a dica ao passar o rato *@
+            @for (int i = 0; i < Pontos.Count; i++)
+            {
+                var p = Pontos[i];
+                double x0 = i == 0 ? Esq : (X(Pontos[i - 1].DataHora) + X(p.DataHora)) / 2;
+                double x1 = i == Pontos.Count - 1 ? Largura - Dir : (X(p.DataHora) + X(Pontos[i + 1].DataHora)) / 2;
+                <rect x="@F(x0)" y="@F(Topo)" width="@F(Math.Max(1, x1 - x0))" height="@F(AlturaPlot)" class="nv-grafico-zona">
+                    <title>@Dica(p)</title>
+                </rect>
+            }
+        </svg>
+    }
+</figure>
+
+@code {
+    public sealed record Serie(string Nome, string Cor, Func<PontoHistorico, double> Valor);
+
+    [Parameter, EditorRequired] public string Titulo { get; set; } = "";
+    [Parameter, EditorRequired] public List<Serie> Series { get; set; } = new();
+    [Parameter, EditorRequired] public List<PontoHistorico> Pontos { get; set; } = new();
+    [Parameter] public DateTimeOffset Inicio { get; set; }
+    [Parameter] public DateTimeOffset Fim { get; set; }
+    [Parameter] public int SegundosPorPonto { get; set; } = 30;
+    [Parameter] public double? Limite { get; set; }
+
+    private const double Largura = 1000, Altura = 240;
+    private const double Esq = 48, Dir = 110, Topo = 12, Baixo = 28;
+    private static double AlturaPlot => Altura - Topo - Baixo;
+
+    private double Duracao => Math.Max(1, (Fim - Inicio).TotalSeconds);
+    private string FormatoHora => (Fim - Inicio).TotalHours > 30 ? "dd/MM" : "HH:mm";
+
+    private double X(DateTimeOffset t) =>
+        Esq + Math.Clamp((t - Inicio).TotalSeconds / Duracao, 0, 1) * (Largura - Esq - Dir);
+
+    private static double Y(double v) => Topo + (1 - Math.Clamp(v, 0, 100) / 100) * AlturaPlot;
+
+    private static string F(double v) => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    // Divide a linha quando há uma falha nas medições (computador desligado): não se inventam valores.
+    private List<List<PontoHistorico>> Trocos()
+    {
+        var falha = TimeSpan.FromSeconds(Math.Max(120, SegundosPorPonto * 3));
+        var trocos = new List<List<PontoHistorico>>();
+
+        foreach (var p in Pontos)
+        {
+            if (trocos.Count == 0 || p.DataHora - trocos[^1][^1].DataHora > falha)
+                trocos.Add(new List<PontoHistorico>());
+            trocos[^1].Add(p);
+        }
+
+        return trocos;
+    }
+
+    private string Caminho(List<PontoHistorico> troco, Serie s) =>
+        string.Join(" ", troco.Select(p => $"{F(X(p.DataHora))},{F(Y(s.Valor(p)))}"));
+
+    private IEnumerable<DateTimeOffset> MarcasTempo()
+    {
+        const int marcas = 5;
+        for (int i = 0; i <= marcas; i++)
+            yield return Inicio + TimeSpan.FromSeconds(Duracao * i / marcas);
+    }
+
+    // Etiquetas do fim das linhas, afastadas umas das outras para não se sobreporem.
+    private List<(Serie, double)> EtiquetasFinais()
+    {
+        var ultimo = Pontos[^1];
+        var etiquetas = Series.Select(s => (s, y: Y(s.Valor(ultimo)))).OrderBy(e => e.y).ToList();
+
+        for (int i = 1; i < etiquetas.Count; i++)
+            if (etiquetas[i].y - etiquetas[i - 1].y < 14)
+                etiquetas[i] = (etiquetas[i].s, etiquetas[i - 1].y + 14);
+
+        return etiquetas.Select(e => (e.s, e.y)).ToList();
+    }
+
+    private string Dica(PontoHistorico p) =>
+        HoraLocal.Formatar(p.DataHora, (Fim - Inicio).TotalHours > 30 ? "dd/MM HH:mm" : "HH:mm") + " — " +
+        string.Join(" · ", Series.Select(s => $"{s.Nome} {s.Valor(p):F0} %"));
+}

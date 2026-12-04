@@ -7,6 +7,7 @@ using NexuVig.Server.Data;
 using NexuVig.Server.Models;
 using NexuVig.Server.Seguranca;
 using NexuVig.Server.Validacao;
+using NexuVig.Server.Historico;
 
 // O ambiente vem de ASPNETCORE_ENVIRONMENT (Development por defeito, para o trabalho local;
 // o Dockerfile define Production). User Secrets só são lidos em Development.
@@ -34,6 +35,9 @@ var connectionString = builder.Configuration.GetConnectionString("SupabaseConnec
 builder.Services.AddDbContext<NexuVigContext>(options =>
     options.UseNpgsql(connectionString));
 
+// Apaga as medições com mais de 30 dias (a última de cada computador fica sempre).
+builder.Services.AddHostedService<LimpezaMedicoes>();
+
 var app = builder.Build();
 
 // Segurança (chaves vindas de User Secrets / variáveis de ambiente):
@@ -42,7 +46,7 @@ var app = builder.Build();
 //                                        ou X-Api-Key = NexuVig:ChaveApi (chave partilhada)
 // - GET  /api/medicoes (Dashboard)    -> X-Api-Key = NexuVig:ChaveDashboard
 // - /api/computadores/... (gestão)    -> X-Api-Key = NexuVig:ChaveDashboard
-// - /api/utilizadores, /api/autenticacao, /api/avarias -> X-Api-Key = NexuVig:ChaveDashboard
+// - /api/utilizadores, /api/autenticacao, /api/avarias, /api/historico -> X-Api-Key = NexuVig:ChaveDashboard
 //   (só o Dashboard fala com estes endpoints; é o Dashboard que aplica os perfis)
 var chaveEsperada = builder.Configuration["NexuVig:ChaveApi"];
 var chaveDashboard = builder.Configuration["NexuVig:ChaveDashboard"];
@@ -81,7 +85,8 @@ app.Use(async (contexto, seguinte) =>
     bool eGestao = contexto.Request.Path.StartsWithSegments("/api/computadores") ||
                    contexto.Request.Path.StartsWithSegments("/api/utilizadores") ||
                    contexto.Request.Path.StartsWithSegments("/api/autenticacao") ||
-                   contexto.Request.Path.StartsWithSegments("/api/avarias");
+                   contexto.Request.Path.StartsWithSegments("/api/avarias") ||
+                   contexto.Request.Path.StartsWithSegments("/api/historico");
 
     // Com X-Agent-Token, o token é validado no próprio pedido (precisa do AgentId do corpo).
     bool comToken = eEnvio && contexto.Request.Headers.ContainsKey("X-Agent-Token");
@@ -460,6 +465,31 @@ app.MapDelete("/api/avarias/{id:int}", async (int id, NexuVigContext db) =>
     db.Avarias.Remove(avaria);
     await db.SaveChangesAsync();
     return Results.Ok(new { mensagem = "Avaria apagada." });
+});
+
+// Histórico de um computador: pontos para os gráficos e períodos de alerta.
+// horas: 1, 24 ou 168 (7 dias); no máximo 30 dias, o tempo que as medições ficam guardadas.
+app.MapGet("/api/historico/{agentId}", async (string agentId, int? horas, NexuVigContext db) =>
+{
+    int periodo = Math.Clamp(horas ?? 24, 1, (int)LimpezaMedicoes.Guardar.TotalHours);
+
+    var computador = await db.Computadores.FirstOrDefaultAsync(c => c.AgentId == agentId);
+    if (computador is null) return Results.NotFound(new { mensagem = "Computador não encontrado." });
+
+    var agora = DateTime.UtcNow;
+    var desde = agora.AddHours(-periodo);
+
+    var leituras = await db.Medicoes
+        .Where(m => m.ComputadorId == computador.Id && m.DataHora >= desde)
+        .OrderBy(m => m.DataHora)
+        .Select(m => new CalculoHistorico.Leitura(
+            m.DataHora,
+            m.UtilizacaoCPU,
+            m.UtilizacaoRAM,
+            m.DiscoTotalGiB > 0 ? m.DiscoLivreGiB / m.DiscoTotalGiB * 100 : 0))
+        .ToListAsync();
+
+    return Results.Ok(CalculoHistorico.Calcular(leituras, periodo, agora));
 });
 
 app.MapPost("/api/medicoes", async (DadosEquipamento dados, HttpContext contexto, NexuVigContext db) =>

@@ -181,6 +181,8 @@ namespace NexuVig.Server.Migrations
 
                     b.HasIndex("ComputadorId");
 
+                    b.HasIndex("ComputadorId", "DataHora");
+
                     b.ToTable("Medicoes");
                 });
 

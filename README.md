@@ -63,6 +63,13 @@ Proteções: limite de 5 registos por hora por endereço IP, máximo de 50 compu
 - O Server rejeita (HTTP 400, com a lista de problemas) medições com valores impossíveis: CPU ou RAM fora de 0–100%, memória ou disco livre maior do que o total, totais a zero ou negativos, tempo ligado negativo, endereços IPv4 inválidos, identificador inválido ou textos demasiado longos. Regras em `NexuVig.Server/Validacao/ValidadorMedicoes.cs`.
 - `NexuVig.Server.Tests` (xUnit) testa a validação das medições e as palavras-passe (hash PBKDF2 e recusa das comuns). Correm no GitHub Actions em cada envio (`dotnet test`).
 
+### Histórico e gráficos
+
+- Na página de cada computador: gráfico de **CPU e RAM** e gráfico de **disco livre**, com os limites de alerta a tracejado, para 1 hora, 24 horas, 7 dias ou 30 dias (atualiza a cada minuto; tabela com os valores). Gráficos em SVG desenhados no próprio Dashboard, sem bibliotecas externas.
+- **Histórico de alertas**: períodos em que o CPU ou a RAM estiveram acima de 90 % (pelo menos 1 minuto seguido) ou o disco livre abaixo de 15 %, com início, duração e pior valor.
+- `GET /api/historico/{agentId}?horas=24` agrupa as medições (no máximo 240 pontos por gráfico). Índice `(ComputadorId, DataHora)` na tabela `Medicoes` (migração `IndiceHistorico`).
+- As medições com mais de 30 dias são apagadas automaticamente pelo Server (a última de cada computador fica sempre), para a base de dados não crescer sem fim.
+
 ### Contas e perfis
 
 O Dashboard tem dois perfis:
