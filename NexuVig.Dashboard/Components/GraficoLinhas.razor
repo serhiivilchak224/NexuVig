@@ -24,14 +24,19 @@
             @* Grelha e eixo y *@
             @foreach (var v in new[] { 0, 25, 50, 75, 100 })
             {
-                <line x1="@F(Esq)" x2="@F(Largura - Dir)" y1="@F(Y(v))" y2="@F(Y(v))" class="nv-grafico-grelha" />
-                <text x="@F(Esq - 8)" y="@F(Y(v) + 4)" text-anchor="end" class="nv-grafico-eixo">@v %</text>
+                @* <g> à volta: dentro de código, o Razor trataria <text> como uma etiqueta especial. *@
+                <g>
+                    <line x1="@F(Esq)" x2="@F(Largura - Dir)" y1="@F(Y(v))" y2="@F(Y(v))" class="nv-grafico-grelha" />
+                    <text x="@F(Esq - 8)" y="@F(Y(v) + 4)" text-anchor="end" class="nv-grafico-eixo">@v %</text>
+                </g>
             }
 
             @* Eixo x *@
             @foreach (var t in MarcasTempo())
             {
-                <text x="@F(X(t))" y="@F(Altura - 6)" text-anchor="middle" class="nv-grafico-eixo">@HoraLocal.Formatar(t, FormatoHora)</text>
+                <g>
+                    <text x="@F(X(t))" y="@F(Altura - 6)" text-anchor="middle" class="nv-grafico-eixo">@HoraLocal.Formatar(t, FormatoHora)</text>
+                </g>
             }
 
             @if (Limite is double limite)
@@ -58,8 +63,10 @@
             @foreach (var (s, y) in EtiquetasFinais())
             {
                 var ultimo = Pontos[^1];
-                <circle cx="@F(X(ultimo.DataHora))" cy="@F(Y(s.Valor(ultimo)))" r="4" fill="@s.Cor" class="nv-grafico-ponto" />
-                <text x="@F(Largura - Dir + 8)" y="@F(y + 4)" class="nv-grafico-etiqueta">@s.Nome @s.Valor(ultimo).ToString("F0") %</text>
+                <g>
+                    <circle cx="@F(X(ultimo.DataHora))" cy="@F(Y(s.Valor(ultimo)))" r="4" fill="@s.Cor" class="nv-grafico-ponto" />
+                    <text x="@F(Largura - Dir + 8)" y="@F(y + 4)" class="nv-grafico-etiqueta">@s.Nome @s.Valor(ultimo).ToString("F0") %</text>
+                </g>
             }
 
             @* Zonas invisíveis para a dica ao passar o rato *@
