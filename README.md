@@ -12,6 +12,7 @@ O NexuVig recolhe informação dos computadores (CPU, RAM, disco, estado da comu
 | NexuVig.Agent | Worker Service que corre em cada computador e envia medições a cada 30 segundos |
 | NexuVig.Server | API (ASP.NET Core) que valida as medições e as guarda no Supabase (PostgreSQL) |
 | NexuVig.App | Programa com janela (WinForms) onde o utilizador vê os dados do seu computador e o estado da ligação |
+| NexuVig.Server.Tests | Testes automáticos (xUnit) do Server |
 | NexuVig.Shared | Modelos partilhados entre o Agent e o Server |
 | NexuVig.Dashboard | Painel web em Blazor, com tema claro/escuro, alertas e página de detalhes |
 
@@ -56,6 +57,11 @@ Quem instala o NexuVig a partir da página de descarga não precisa de chave:
 3. O administrador **aprova** ou **rejeita** com um clique. Depois de aprovado, as medições passam a contar.
 
 Proteções: limite de 5 registos por hora por endereço IP, máximo de 50 computadores por aprovar, e um computador que já tem token não pode ser registado outra vez (o administrador tem de o remover primeiro). A chave partilhada (`NexuVig:ChaveApi`) continua a funcionar para instalações feitas pelo administrador, que ficam logo aprovadas.
+
+### Validação das medições e testes automáticos
+
+- O Server rejeita (HTTP 400, com a lista de problemas) medições com valores impossíveis: CPU ou RAM fora de 0–100%, memória ou disco livre maior do que o total, totais a zero ou negativos, tempo ligado negativo, endereços IPv4 inválidos, identificador inválido ou textos demasiado longos. Regras em `NexuVig.Server/Validacao/ValidadorMedicoes.cs`.
+- `NexuVig.Server.Tests` (xUnit) testa a validação das medições e as palavras-passe (hash PBKDF2 e recusa das comuns). Correm no GitHub Actions em cada envio (`dotnet test`).
 
 ### Contas e perfis
 

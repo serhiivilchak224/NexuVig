@@ -6,6 +6,7 @@ using NexuVig.Shared;
 using NexuVig.Server.Data;
 using NexuVig.Server.Models;
 using NexuVig.Server.Seguranca;
+using NexuVig.Server.Validacao;
 
 // O ambiente vem de ASPNETCORE_ENVIRONMENT (Development por defeito, para o trabalho local;
 // o Dockerfile define Production). User Secrets só são lidos em Development.
@@ -463,12 +464,14 @@ app.MapDelete("/api/avarias/{id:int}", async (int id, NexuVigContext db) =>
 
 app.MapPost("/api/medicoes", async (DadosEquipamento dados, HttpContext contexto, NexuVigContext db) =>
 {
-    var erros = new List<string>();
-    if (!Guid.TryParse(dados.AgentId, out var id) || id == Guid.Empty) erros.Add("AgentId inválido.");
-    if (string.IsNullOrWhiteSpace(dados.Nome)) erros.Add("Nome obrigatório.");
-    if (dados.DataHora == default) erros.Add("DataHora obrigatória.");
-
-    if (erros.Count > 0) return Results.BadRequest(new { mensagem = "Medição rejeitada.", erros });
+    // Valores impossíveis (ex.: CPU a 150%, disco livre maior do que o disco) são rejeitados
+    // antes de tocar na base de dados. Regras em Validacao/ValidadorMedicoes.cs.
+    var erros = ValidadorMedicoes.Validar(dados);
+    if (erros.Count > 0)
+    {
+        app.Logger.LogWarning("Medição rejeitada de {AgentId}: {Erros}", dados.AgentId, string.Join(" ", erros));
+        return Results.BadRequest(new { mensagem = "Medição rejeitada.", erros });
+    }
 
     var computador = await db.Computadores.FirstOrDefaultAsync(c => c.AgentId == dados.AgentId);
 

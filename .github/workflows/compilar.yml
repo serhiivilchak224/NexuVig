@@ -5,7 +5,7 @@ name: Compilar e criar instalador
 
 on:
   push:
-    branches: [master, alojamento-online, app-descarga, contas-perfis, avarias]
+    branches: [master, alojamento-online, app-descarga, contas-perfis, avarias, validar-medicoes]
   pull_request:
   workflow_dispatch:
 
@@ -26,6 +26,9 @@ jobs:
 
       - name: Compilar a solução (Agent, programa, Server, Dashboard)
         run: dotnet build NexuVig.slnx -c Release
+
+      - name: Testes automáticos (validação das medições, palavras-passe)
+        run: dotnet test nex/NexuVig.Agent/NexuVig.Server.Tests/NexuVig.Server.Tests.csproj -c Release --logger "console;verbosity=normal"
 
       - name: Publicar o Agent (ficheiro único)
         run: dotnet publish nex/NexuVig.Agent/NexuVig.Agent/NexuVig.Agent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o publish/Agent
