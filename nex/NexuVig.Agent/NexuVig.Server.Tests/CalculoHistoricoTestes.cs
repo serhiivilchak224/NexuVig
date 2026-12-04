@@ -67,8 +67,22 @@ public class CalculoHistoricoTestes
     }
 
     [Fact]
+    public void PeriodosPertoUnsDosOutrosContamComoUm()
+    {
+        // RAM acima de 90 % em 3 blocos separados por 1 minuto abaixo do limite.
+        var leituras = Serie(40, i => (20, i is >= 2 and <= 6 or >= 9 and <= 13 or >= 16 and <= 20 ? 92 + (i == 11 ? 5 : 0) : 85, 70));
+        var h = CalculoHistorico.Calcular(leituras, 1, Agora);
+
+        var alerta = Assert.Single(h.Alertas);
+        Assert.Equal("RAM alta", alerta.Tipo);
+        Assert.Equal(15, alerta.Medicoes);
+        Assert.Equal(97, alerta.PiorValor);
+    }
+
+    [Fact]
     public void DoisPeriodosSeparadosSaoDoisAlertas()
     {
+        // Separados por mais de 5 minutos (14 medições = 7 min).
         var leituras = Serie(30, i => (20, i is >= 2 and <= 5 or >= 20 and <= 25 ? 95 : 40, 70));
         var h = CalculoHistorico.Calcular(leituras, 1, Agora);
         Assert.Equal(2, h.Alertas.Count(a => a.Tipo == "RAM alta"));

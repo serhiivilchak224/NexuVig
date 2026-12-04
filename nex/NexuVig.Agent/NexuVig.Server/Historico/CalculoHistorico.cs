@@ -16,6 +16,10 @@ public static class CalculoHistorico
     // Uma pausa maior do que esta entre medições termina um período de alerta.
     public static readonly TimeSpan PausaMaxima = TimeSpan.FromMinutes(3);
 
+    // Alertas do mesmo tipo separados por menos do que isto contam como um só
+    // (ex.: a RAM anda à volta dos 90 % e passa o limite várias vezes seguidas).
+    public static readonly TimeSpan JuntarSeparadosPorMenosDe = TimeSpan.FromMinutes(5);
+
     // Medição simples, independente da base de dados (facilita os testes).
     public readonly record struct Leitura(DateTime DataHora, double Cpu, double Ram, double DiscoLivrePercentagem);
 
@@ -40,9 +44,9 @@ public static class CalculoHistorico
 
         var alertas = new List<EpisodioAlerta>();
         // CPU e RAM: só conta a partir de 2 medições seguidas (1 minuto), para ignorar picos curtos.
-        alertas.AddRange(Episodios(ordenadas, "CPU alto", l => l.Cpu, l => l.Cpu > LimiteCpuRam, maior: true, minimoMedicoes: 2));
-        alertas.AddRange(Episodios(ordenadas, "RAM alta", l => l.Ram, l => l.Ram > LimiteCpuRam, maior: true, minimoMedicoes: 2));
-        alertas.AddRange(Episodios(ordenadas, "Disco cheio", l => l.DiscoLivrePercentagem, l => l.DiscoLivrePercentagem < LimiteDiscoLivre, maior: false, minimoMedicoes: 1));
+        alertas.AddRange(Juntar(Episodios(ordenadas, "CPU alto", l => l.Cpu, l => l.Cpu > LimiteCpuRam, maior: true, minimoMedicoes: 2), maior: true));
+        alertas.AddRange(Juntar(Episodios(ordenadas, "RAM alta", l => l.Ram, l => l.Ram > LimiteCpuRam, maior: true, minimoMedicoes: 2), maior: true));
+        alertas.AddRange(Juntar(Episodios(ordenadas, "Disco cheio", l => l.DiscoLivrePercentagem, l => l.DiscoLivrePercentagem < LimiteDiscoLivre, maior: false, minimoMedicoes: 1), maior: false));
 
         return new HistoricoEquipamento
         {
@@ -89,6 +93,28 @@ public static class CalculoHistorico
         }
 
         if (atual is not null && atual.Medicoes >= minimoMedicoes) yield return atual;
+    }
+
+    // Junta períodos seguidos do mesmo tipo com pouco tempo entre eles.
+    private static IEnumerable<EpisodioAlerta> Juntar(IEnumerable<EpisodioAlerta> episodios, bool maior)
+    {
+        EpisodioAlerta? atual = null;
+
+        foreach (var e in episodios.OrderBy(e => e.Inicio))
+        {
+            if (atual is not null && e.Inicio - atual.Fim < JuntarSeparadosPorMenosDe)
+            {
+                atual.Fim = e.Fim;
+                atual.Medicoes += e.Medicoes;
+                atual.PiorValor = maior ? Math.Max(atual.PiorValor, e.PiorValor) : Math.Min(atual.PiorValor, e.PiorValor);
+                continue;
+            }
+
+            if (atual is not null) yield return atual;
+            atual = e;
+        }
+
+        if (atual is not null) yield return atual;
     }
 
     private static DateTimeOffset Utc(DateTime data) =>
