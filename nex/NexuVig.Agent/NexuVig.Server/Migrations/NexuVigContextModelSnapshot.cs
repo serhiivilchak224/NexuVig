@@ -79,6 +79,10 @@ namespace NexuVig.Server.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.PrimitiveCollection<List<string>>("AlertasNotificados")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
                     b.Property<bool>("Aprovado")
                         .HasColumnType("boolean");
 

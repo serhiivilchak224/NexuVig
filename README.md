@@ -70,6 +70,13 @@ Proteções: limite de 5 registos por hora por endereço IP, máximo de 50 compu
 - `GET /api/historico/{agentId}?horas=24` agrupa as medições (no máximo 240 pontos por gráfico). Índice `(ComputadorId, DataHora)` na tabela `Medicoes` (migração `IndiceHistorico`).
 - As medições com mais de 30 dias são apagadas automaticamente pelo Server (a última de cada computador fica sempre), para a base de dados não crescer sem fim.
 
+### Notificações por email
+
+- O Server verifica os computadores a cada minuto e envia um email quando um deixa de comunicar há mais de 10 minutos, tem o CPU ou a RAM acima de 90 % (média dos últimos 10 minutos) ou fica com menos de 15 % de disco livre, e outro quando volta ao normal. Os alertas já avisados ficam em `Computadores.AlertasNotificados`, para não repetir emails depois de o Server reiniciar.
+- O envio usa a API HTTPS do [Brevo](https://www.brevo.com) (plano gratuito: 300 emails por dia), porque o plano gratuito do Render bloqueia SMTP. Variáveis do `nexuvig-server`: `NexuVig__Email__ChaveBrevo`, `NexuVig__Email__De` (remetente verificado no Brevo), `NexuVig__Email__Para` (separados por vírgulas) e `NexuVig__EnderecoDashboard`. Sem elas, as notificações ficam desligadas.
+- Página Utilizadores: estado das notificações e botão "Enviar email de teste".
+- Limitação: no plano gratuito do Render o Server adormece quando não há pedidos durante 15 minutos (por exemplo, com todos os computadores desligados); enquanto dorme não envia avisos.
+
 ### Contas e perfis
 
 O Dashboard tem dois perfis:

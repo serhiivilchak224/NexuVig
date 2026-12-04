@@ -8,6 +8,7 @@ using NexuVig.Server.Models;
 using NexuVig.Server.Seguranca;
 using NexuVig.Server.Validacao;
 using NexuVig.Server.Historico;
+using NexuVig.Server.Notificacoes;
 
 // O ambiente vem de ASPNETCORE_ENVIRONMENT (Development por defeito, para o trabalho local;
 // o Dockerfile define Production). User Secrets só são lidos em Development.
@@ -37,6 +38,10 @@ builder.Services.AddDbContext<NexuVigContext>(options =>
 
 // Apaga as medições com mais de 30 dias (a última de cada computador fica sempre).
 builder.Services.AddHostedService<LimpezaMedicoes>();
+
+// Notificações por email (Brevo); desligadas se NexuVig:Email não estiver configurado.
+builder.Services.AddHttpClient<EnvioEmail>(c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddHostedService<ServicoNotificacoes>();
 
 var app = builder.Build();
 
@@ -86,7 +91,8 @@ app.Use(async (contexto, seguinte) =>
                    contexto.Request.Path.StartsWithSegments("/api/utilizadores") ||
                    contexto.Request.Path.StartsWithSegments("/api/autenticacao") ||
                    contexto.Request.Path.StartsWithSegments("/api/avarias") ||
-                   contexto.Request.Path.StartsWithSegments("/api/historico");
+                   contexto.Request.Path.StartsWithSegments("/api/historico") ||
+                   contexto.Request.Path.StartsWithSegments("/api/notificacoes");
 
     // Com X-Agent-Token, o token é validado no próprio pedido (precisa do AgentId do corpo).
     bool comToken = eEnvio && contexto.Request.Headers.ContainsKey("X-Agent-Token");
@@ -465,6 +471,26 @@ app.MapDelete("/api/avarias/{id:int}", async (int id, NexuVigContext db) =>
     db.Avarias.Remove(avaria);
     await db.SaveChangesAsync();
     return Results.Ok(new { mensagem = "Avaria apagada." });
+});
+
+// Notificações por email: estado da configuração e email de teste (página Utilizadores, só administradores).
+app.MapGet("/api/notificacoes", (EnvioEmail email) => Results.Ok(new EstadoNotificacoes
+{
+    Configurado = email.Configurado,
+    Destinatarios = email.Destinatarios.ToList()
+}));
+
+app.MapPost("/api/notificacoes/teste", async (EnvioEmail email) =>
+{
+    var (enviado, erro) = await email.EnviarAsync("[NexuVig] Email de teste",
+        "Se recebeste este email, as notificações do NexuVig estão a funcionar.\n\n" +
+        "Vais receber um email quando um computador deixar de comunicar durante mais de 10 minutos, " +
+        "tiver o CPU ou a RAM acima de 90 % (média de 10 minutos) ou ficar com menos de 15 % de disco livre, " +
+        "e outro quando voltar ao normal.");
+
+    return enviado
+        ? Results.Ok(new { mensagem = "Email de teste enviado." })
+        : Results.Json(new { mensagem = erro }, statusCode: StatusCodes.Status502BadGateway);
 });
 
 // Histórico de um computador: pontos para os gráficos e períodos de alerta.

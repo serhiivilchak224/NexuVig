@@ -18,6 +18,9 @@ public class Computador
     // Um computador registado sozinho só conta depois de aprovado pelo administrador.
     public bool Aprovado { get; set; } = true;
 
+    // Alertas já avisados por email (para não repetir); ver Notificacoes/ServicoNotificacoes.cs.
+    public List<string> AlertasNotificados { get; set; } = new();
+
     public List<Medicao> Medicoes { get; set; } = new();
     public List<Avaria> Avarias { get; set; } = new();
 }
