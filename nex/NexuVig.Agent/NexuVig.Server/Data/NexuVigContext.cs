@@ -13,6 +13,10 @@ public class NexuVigContext(DbContextOptions<NexuVigContext> opcoes) : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        // Para o histórico: medições de um computador num período.
+        modelBuilder.Entity<Medicao>()
+            .HasIndex(m => new { m.ComputadorId, m.DataHora });
+
         modelBuilder.Entity<Utilizador>()
             .HasIndex(u => u.NomeUtilizador)
             .IsUnique();

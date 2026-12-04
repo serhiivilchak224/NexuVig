@@ -16,6 +16,16 @@ services:
         sync: false
       - key: NexuVig__ChaveDashboard
         sync: false
+      # Notificações por email (opcional): chave da API do Brevo, remetente verificado,
+      # destinatários separados por vírgulas e endereço do Dashboard (para o link no email).
+      - key: NexuVig__Email__ChaveBrevo
+        sync: false
+      - key: NexuVig__Email__De
+        sync: false
+      - key: NexuVig__Email__Para
+        sync: false
+      - key: NexuVig__EnderecoDashboard
+        value: https://nexuvig-dashboard.onrender.com
 
   - type: web
     name: nexuvig-dashboard

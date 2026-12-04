@@ -6,6 +6,9 @@ using NexuVig.Shared;
 using NexuVig.Server.Data;
 using NexuVig.Server.Models;
 using NexuVig.Server.Seguranca;
+using NexuVig.Server.Validacao;
+using NexuVig.Server.Historico;
+using NexuVig.Server.Notificacoes;
 
 // O ambiente vem de ASPNETCORE_ENVIRONMENT (Development por defeito, para o trabalho local;
 // o Dockerfile define Production). User Secrets só são lidos em Development.
@@ -33,6 +36,13 @@ var connectionString = builder.Configuration.GetConnectionString("SupabaseConnec
 builder.Services.AddDbContext<NexuVigContext>(options =>
     options.UseNpgsql(connectionString));
 
+// Apaga as medições com mais de 30 dias (a última de cada computador fica sempre).
+builder.Services.AddHostedService<LimpezaMedicoes>();
+
+// Notificações por email (Brevo); desligadas se NexuVig:Email não estiver configurado.
+builder.Services.AddHttpClient<EnvioEmail>(c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddHostedService<ServicoNotificacoes>();
+
 var app = builder.Build();
 
 // Segurança (chaves vindas de User Secrets / variáveis de ambiente):
@@ -41,7 +51,7 @@ var app = builder.Build();
 //                                        ou X-Api-Key = NexuVig:ChaveApi (chave partilhada)
 // - GET  /api/medicoes (Dashboard)    -> X-Api-Key = NexuVig:ChaveDashboard
 // - /api/computadores/... (gestão)    -> X-Api-Key = NexuVig:ChaveDashboard
-// - /api/utilizadores, /api/autenticacao, /api/avarias -> X-Api-Key = NexuVig:ChaveDashboard
+// - /api/utilizadores, /api/autenticacao, /api/avarias, /api/historico -> X-Api-Key = NexuVig:ChaveDashboard
 //   (só o Dashboard fala com estes endpoints; é o Dashboard que aplica os perfis)
 var chaveEsperada = builder.Configuration["NexuVig:ChaveApi"];
 var chaveDashboard = builder.Configuration["NexuVig:ChaveDashboard"];
@@ -80,7 +90,9 @@ app.Use(async (contexto, seguinte) =>
     bool eGestao = contexto.Request.Path.StartsWithSegments("/api/computadores") ||
                    contexto.Request.Path.StartsWithSegments("/api/utilizadores") ||
                    contexto.Request.Path.StartsWithSegments("/api/autenticacao") ||
-                   contexto.Request.Path.StartsWithSegments("/api/avarias");
+                   contexto.Request.Path.StartsWithSegments("/api/avarias") ||
+                   contexto.Request.Path.StartsWithSegments("/api/historico") ||
+                   contexto.Request.Path.StartsWithSegments("/api/notificacoes");
 
     // Com X-Agent-Token, o token é validado no próprio pedido (precisa do AgentId do corpo).
     bool comToken = eEnvio && contexto.Request.Headers.ContainsKey("X-Agent-Token");
@@ -461,14 +473,79 @@ app.MapDelete("/api/avarias/{id:int}", async (int id, NexuVigContext db) =>
     return Results.Ok(new { mensagem = "Avaria apagada." });
 });
 
+// Notificações por email: estado da configuração e email de teste (página Utilizadores, só administradores).
+app.MapGet("/api/notificacoes", (EnvioEmail email) => Results.Ok(new EstadoNotificacoes
+{
+    Configurado = email.Configurado,
+    Destinatarios = email.Destinatarios.ToList()
+}));
+
+app.MapPost("/api/notificacoes/teste", async (EnvioEmail email) =>
+{
+    const string explicacao =
+        "Vais receber um email quando um computador deixar de comunicar durante mais de 10 minutos, " +
+        "tiver o CPU ou a RAM acima de 90 % (média de 10 minutos) ou ficar com menos de 15 % de disco livre, " +
+        "e outro quando voltar ao normal.";
+
+    string? painel = app.Configuration["NexuVig:EnderecoDashboard"];
+    string html = ModeloEmail.Construir(
+        etiqueta: "Teste",
+        titulo: "As notificações estão a funcionar",
+        subtitulo: "Se recebeste este email, o NexuVig consegue avisar-te.",
+        resumo: "Email de teste do NexuVig",
+        linhas:
+        [
+            new(ModeloEmail.TipoLinha.Informacao, "O que vais receber", explicacao),
+            new(ModeloEmail.TipoLinha.Alerta, "Exemplo de alerta", "ETPR-SINF12-13: RAM acima de 90 % em média nos últimos 10 minutos."),
+            new(ModeloEmail.TipoLinha.Resolvido, "Exemplo de resolvido", "Quando o problema passa, recebes outro email.")
+        ],
+        metricas: null,
+        link: string.IsNullOrWhiteSpace(painel) ? null : painel,
+        rodape: "Mensagem automática do NexuVig.");
+
+    var (enviado, erro) = await email.EnviarAsync("[NexuVig] Email de teste",
+        "Se recebeste este email, as notificações do NexuVig estão a funcionar.\n\n" + explicacao, html);
+
+    return enviado
+        ? Results.Ok(new { mensagem = "Email de teste enviado." })
+        : Results.Json(new { mensagem = erro }, statusCode: StatusCodes.Status502BadGateway);
+});
+
+// Histórico de um computador: pontos para os gráficos e períodos de alerta.
+// horas: 1, 24 ou 168 (7 dias); no máximo 30 dias, o tempo que as medições ficam guardadas.
+app.MapGet("/api/historico/{agentId}", async (string agentId, int? horas, NexuVigContext db) =>
+{
+    int periodo = Math.Clamp(horas ?? 24, 1, (int)LimpezaMedicoes.Guardar.TotalHours);
+
+    var computador = await db.Computadores.FirstOrDefaultAsync(c => c.AgentId == agentId);
+    if (computador is null) return Results.NotFound(new { mensagem = "Computador não encontrado." });
+
+    var agora = DateTime.UtcNow;
+    var desde = agora.AddHours(-periodo);
+
+    var leituras = await db.Medicoes
+        .Where(m => m.ComputadorId == computador.Id && m.DataHora >= desde)
+        .OrderBy(m => m.DataHora)
+        .Select(m => new CalculoHistorico.Leitura(
+            m.DataHora,
+            m.UtilizacaoCPU,
+            m.UtilizacaoRAM,
+            m.DiscoTotalGiB > 0 ? m.DiscoLivreGiB / m.DiscoTotalGiB * 100 : 0))
+        .ToListAsync();
+
+    return Results.Ok(CalculoHistorico.Calcular(leituras, periodo, agora));
+});
+
 app.MapPost("/api/medicoes", async (DadosEquipamento dados, HttpContext contexto, NexuVigContext db) =>
 {
-    var erros = new List<string>();
-    if (!Guid.TryParse(dados.AgentId, out var id) || id == Guid.Empty) erros.Add("AgentId inválido.");
-    if (string.IsNullOrWhiteSpace(dados.Nome)) erros.Add("Nome obrigatório.");
-    if (dados.DataHora == default) erros.Add("DataHora obrigatória.");
-
-    if (erros.Count > 0) return Results.BadRequest(new { mensagem = "Medição rejeitada.", erros });
+    // Valores impossíveis (ex.: CPU a 150%, disco livre maior do que o disco) são rejeitados
+    // antes de tocar na base de dados. Regras em Validacao/ValidadorMedicoes.cs.
+    var erros = ValidadorMedicoes.Validar(dados);
+    if (erros.Count > 0)
+    {
+        app.Logger.LogWarning("Medição rejeitada de {AgentId}: {Erros}", dados.AgentId, string.Join(" ", erros));
+        return Results.BadRequest(new { mensagem = "Medição rejeitada.", erros });
+    }
 
     var computador = await db.Computadores.FirstOrDefaultAsync(c => c.AgentId == dados.AgentId);
 

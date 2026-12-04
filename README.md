@@ -12,6 +12,7 @@ O NexuVig recolhe informação dos computadores (CPU, RAM, disco, estado da comu
 | NexuVig.Agent | Worker Service que corre em cada computador e envia medições a cada 30 segundos |
 | NexuVig.Server | API (ASP.NET Core) que valida as medições e as guarda no Supabase (PostgreSQL) |
 | NexuVig.App | Programa com janela (WinForms) onde o utilizador vê os dados do seu computador e o estado da ligação |
+| NexuVig.Server.Tests | Testes automáticos (xUnit) do Server |
 | NexuVig.Shared | Modelos partilhados entre o Agent e o Server |
 | NexuVig.Dashboard | Painel web em Blazor, com tema claro/escuro, alertas e página de detalhes |
 
@@ -56,6 +57,25 @@ Quem instala o NexuVig a partir da página de descarga não precisa de chave:
 3. O administrador **aprova** ou **rejeita** com um clique. Depois de aprovado, as medições passam a contar.
 
 Proteções: limite de 5 registos por hora por endereço IP, máximo de 50 computadores por aprovar, e um computador que já tem token não pode ser registado outra vez (o administrador tem de o remover primeiro). A chave partilhada (`NexuVig:ChaveApi`) continua a funcionar para instalações feitas pelo administrador, que ficam logo aprovadas.
+
+### Validação das medições e testes automáticos
+
+- O Server rejeita (HTTP 400, com a lista de problemas) medições com valores impossíveis: CPU ou RAM fora de 0–100%, memória ou disco livre maior do que o total, totais a zero ou negativos, tempo ligado negativo, endereços IPv4 inválidos, identificador inválido ou textos demasiado longos. Regras em `NexuVig.Server/Validacao/ValidadorMedicoes.cs`.
+- `NexuVig.Server.Tests` (xUnit) testa a validação das medições e as palavras-passe (hash PBKDF2 e recusa das comuns). Correm no GitHub Actions em cada envio (`dotnet test`).
+
+### Histórico e gráficos
+
+- Na página de cada computador: gráfico de **CPU e RAM** e gráfico de **disco livre**, com os limites de alerta a tracejado, para 1 hora, 24 horas, 7 dias ou 30 dias (atualiza a cada minuto; tabela com os valores). Gráficos em SVG desenhados no próprio Dashboard, sem bibliotecas externas.
+- **Histórico de alertas**: períodos em que o CPU ou a RAM estiveram acima de 90 % (pelo menos 1 minuto seguido) ou o disco livre abaixo de 15 %, com início, duração e pior valor.
+- `GET /api/historico/{agentId}?horas=24` agrupa as medições (no máximo 240 pontos por gráfico). Índice `(ComputadorId, DataHora)` na tabela `Medicoes` (migração `IndiceHistorico`).
+- As medições com mais de 30 dias são apagadas automaticamente pelo Server (a última de cada computador fica sempre), para a base de dados não crescer sem fim.
+
+### Notificações por email
+
+- O Server verifica os computadores a cada minuto e envia um email quando um deixa de comunicar há mais de 10 minutos, tem o CPU ou a RAM acima de 90 % (média dos últimos 10 minutos) ou fica com menos de 15 % de disco livre, e outro quando volta ao normal. Os alertas já avisados ficam em `Computadores.AlertasNotificados`, para não repetir emails depois de o Server reiniciar.
+- O envio usa a API HTTPS do [Brevo](https://www.brevo.com) (plano gratuito: 300 emails por dia), porque o plano gratuito do Render bloqueia SMTP. Variáveis do `nexuvig-server`: `NexuVig__Email__ChaveBrevo`, `NexuVig__Email__De` (remetente verificado no Brevo), `NexuVig__Email__Para` (separados por vírgulas) e `NexuVig__EnderecoDashboard`. Sem elas, as notificações ficam desligadas.
+- Página Utilizadores: estado das notificações e botão "Enviar email de teste".
+- Limitação: no plano gratuito do Render o Server adormece quando não há pedidos durante 15 minutos (por exemplo, com todos os computadores desligados); enquanto dorme não envia avisos.
 
 ### Contas e perfis
 

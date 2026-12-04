@@ -109,18 +109,19 @@ else
                 }
             </label>
             <label class="nv-campo">
-                <span>Palavra-passe (mínimo 8 caracteres)</span>
+                <span>Palavra-passe</span>
                 @* Campo de texto com os caracteres escondidos (e não type="password"): assim o browser
                    não oferece guardar a palavra-passe da conta nova como se fosse a de quem está a criar. *@
-                <input @bind="novo.Password" type="text" class="@(mostrarPassword ? "" : "nv-oculto")" autocomplete="off" spellcheck="false" />
-                <span class="nv-detalhe">
-                    <button type="button" class="nv-botao nv-botao-pequeno" @onclick="GerarPassword">
-                        <i class="bi bi-magic" aria-hidden="true"></i> Gerar
+                @* Os botões ficam ao lado da caixa, para ela ter a mesma altura que as outras. *@
+                <div class="nv-campo-grupo">
+                    <input @bind="novo.Password" type="text" class="@(mostrarPassword ? "" : "nv-oculto")" autocomplete="off" spellcheck="false" placeholder="mín. 8 caracteres" />
+                    <button type="button" class="nv-botao-icone" title="Gerar uma palavra-passe" aria-label="Gerar uma palavra-passe" @onclick="GerarPassword">
+                        <i class="bi bi-magic" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="nv-botao nv-botao-pequeno" @onclick="() => mostrarPassword = !mostrarPassword">
-                        <i class="bi @(mostrarPassword ? "bi-eye-slash" : "bi-eye")" aria-hidden="true"></i> @(mostrarPassword ? "Esconder" : "Mostrar")
+                    <button type="button" class="nv-botao-icone" title="@(mostrarPassword ? "Esconder" : "Mostrar")" aria-label="@(mostrarPassword ? "Esconder" : "Mostrar")" @onclick="() => mostrarPassword = !mostrarPassword">
+                        <i class="bi @(mostrarPassword ? "bi-eye-slash" : "bi-eye")" aria-hidden="true"></i>
                     </button>
-                </span>
+                </div>
             </label>
             <label class="nv-campo">
                 <span>Perfil</span>
@@ -139,6 +140,41 @@ else
                     <span class="nv-detalhe" style="color: @(mensagemErro ? "var(--nv-perigo)" : "var(--nv-ok)");">@mensagem</span>
                 }
             </div>
+        </div>
+    </div>
+
+    <div class="nv-cartao" style="margin-top: 1.25rem;">
+        <div class="nv-cartao-cabecalho">
+            <span><i class="bi bi-envelope" aria-hidden="true"></i> Notificações por email</span>
+            @if (notificacoes is not null)
+            {
+                <span class="nv-pilula @(notificacoes.Configurado ? "nv-ok" : "nv-neutro")">@(notificacoes.Configurado ? "Ligadas" : "Desligadas")</span>
+            }
+        </div>
+        <div style="padding: 1rem 1.25rem;">
+            @if (notificacoes is null)
+            {
+                <span class="nv-detalhe">A verificar...</span>
+            }
+            else if (notificacoes.Configurado)
+            {
+                <div>Os avisos vão para: <strong>@string.Join(", ", notificacoes.Destinatarios)</strong></div>
+                <div class="nv-detalhe" style="margin: .35rem 0 .9rem;">
+                    Um email quando um computador deixa de comunicar durante mais de 10 minutos, tem o CPU ou a RAM acima de 90 %
+                    (média de 10 minutos) ou fica com menos de 15 % de disco livre, e outro quando volta ao normal.
+                </div>
+                <button class="nv-botao" disabled="@aTestar" @onclick="EnviarTeste">
+                    <i class="bi bi-send" aria-hidden="true"></i> @(aTestar ? "A enviar..." : "Enviar email de teste")
+                </button>
+                @if (mensagemTeste is not null)
+                {
+                    <span class="nv-detalhe" style="margin-left: .75rem; color: @(testeFalhou ? "var(--nv-perigo)" : "var(--nv-ok)");">@mensagemTeste</span>
+                }
+            }
+            else
+            {
+                <span class="nv-detalhe">Para as ligar, definir no Render (nexuvig-server) as variáveis NexuVig__Email__ChaveBrevo, NexuVig__Email__De e NexuVig__Email__Para.</span>
+            }
         </div>
     </div>
 }
@@ -182,7 +218,50 @@ else
         verificado = true;
 
         if (eAdministrador)
+        {
             await Carregar();
+            await CarregarNotificacoes();
+        }
+    }
+
+    private EstadoNotificacoes? notificacoes;
+    private bool aTestar;
+    private string? mensagemTeste;
+    private bool testeFalhou;
+
+    private async Task CarregarNotificacoes()
+    {
+        try
+        {
+            notificacoes = await Http.GetFromJsonAsync<EstadoNotificacoes>("/api/notificacoes");
+        }
+        catch (Exception erro)
+        {
+            notificacoes = new EstadoNotificacoes();
+            Console.WriteLine($"Erro ao ler as notificações: {erro.Message}");
+        }
+    }
+
+    private async Task EnviarTeste()
+    {
+        if (aTestar || !eAdministrador) return;
+        aTestar = true;
+        mensagemTeste = null;
+
+        try
+        {
+            using var resposta = await Http.PostAsync("/api/notificacoes/teste", null);
+            testeFalhou = !resposta.IsSuccessStatusCode;
+            mensagemTeste = testeFalhou ? await Sessao.MensagemErro(resposta) : "Enviado. Vê a caixa de correio (e o spam).";
+        }
+        catch (Exception erro)
+        {
+            testeFalhou = true;
+            mensagemTeste = "Não foi possível contactar o Server.";
+            Console.WriteLine($"Erro no email de teste: {erro.Message}");
+        }
+
+        aTestar = false;
     }
 
     private async Task Carregar()
